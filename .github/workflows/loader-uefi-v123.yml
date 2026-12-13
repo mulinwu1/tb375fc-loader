@@ -45,6 +45,22 @@ jobs:
             touch .patched
           fi
 
+      - name: Add pmsg diagnostic
+        run: |
+          cd base-v123
+          python3 - <<'PY'
+          p = 'loader/mtkloader.c'
+          s = open(p).read()
+          needle = '\tstruct pmsg_requests req;\n'
+          ins = ('\tout("pmsg f "); out_hex(rd32(0x480f0000)); out(" "); '
+                 'out_hex(rd32(0x480f0004)); out(" "); out_hex(rd32(0x480f0008)); out("\\n");\n'
+                 '\tout("pmsg ef "); out_hex(rd32(0x480ef000)); out(" "); '
+                 'out_hex(rd32(0x480ef004)); out(" "); out_hex(rd32(0x480ef008)); out("\\n");\n')
+          assert needle in s, 'pmsg_requests declaration not found'
+          s = s.replace(needle, needle + ins, 1)
+          open(p, 'w').write(s)
+          PY
+
       - name: Install toolchain
         run: |
           sudo apt-get update
