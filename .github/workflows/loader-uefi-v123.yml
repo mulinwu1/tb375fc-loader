@@ -1,0 +1,65 @@
+name: loader-uefi-v123
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch the v123 UEFI payload patches (0012-0017)
+        run: |
+          set -e
+          git clone --filter=blob:none --sparse --depth 1 \
+            https://github.com/otti83/hackiOS-TB375FC-pub.git /tmp/otti
+          git -C /tmp/otti sparse-checkout set src/loader-xnu-kernel-mtk-helio/patches/mt6897-uefi
+          cp /tmp/otti/src/loader-xnu-kernel-mtk-helio/patches/mt6897-uefi/001[2-7]-*.patch uefi/patches/
+          ls -l uefi/patches
+
+      - name: Cache base-v123
+        uses: actions/cache@v4
+        with:
+          path: base-v123
+          key: helio-loader-v123-${{ hashFiles('patches/**', 'uefi/**') }}-v1
+
+      - name: Prepare base (11 mt6897 + 0012-0017 UEFI, fuzz 3)
+        run: |
+          set -e
+          if [ ! -f base-v123/.patched ]; then
+            rm -rf base-v123
+            git clone --depth 1 https://github.com/oosexgang/xnu-kernel-mtk-helio.git base-v123
+            cd base-v123
+            git checkout fa0e15fe6a991a0ec28157a934103c65b8f86038
+            for p in ../patches/*.patch; do
+              echo "apply $(basename "$p")"
+              git apply --whitespace=nowarn "$p"
+            done
+            for p in ../uefi/patches/*.patch; do
+              echo "apply $(basename "$p")"
+              patch -p1 --fuzz=3 --batch < "$p"
+            done
+            mkdir -p devices/tb375fc
+            cp ../uefi/devices/tb375fc/board.toml devices/tb375fc/board.toml
+            touch .patched
+          fi
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm
+
+      - name: Build v123 loader
+        run: |
+          cd base-v123
+          HAKIOS_BOARD=tb375fc ./loader/build.sh
+
+      - name: Upload v123 loader
+        uses: actions/upload-artifact@v4
+        with:
+          name: tb375fc-mtkloader-v123
+          path: |
+            base-v123/build/loader/mtkloader.bin
+            base-v123/build/loader/mtkloader.elf
+            base-v123/build/boards/tb375fc/hakios_platform.h
