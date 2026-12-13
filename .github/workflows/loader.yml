@@ -1,0 +1,57 @@
+name: loader
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'patches/**'
+      - 'devices/**'
+      - '.github/workflows/loader.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache base tree and build
+        uses: actions/cache@v4
+        with:
+          path: base
+          key: helio-loader-${{ hashFiles('patches/**', 'devices/**') }}-v1
+
+      - name: Prepare base (clone + 11 mt6897 patches + board)
+        run: |
+          set -e
+          if [ ! -f base/.patched ]; then
+            rm -rf base
+            git clone --depth 1 https://github.com/oosexgang/xnu-kernel-mtk-helio.git base
+            cd base
+            git checkout fa0e15fe6a991a0ec28157a934103c65b8f86038
+            for p in ../patches/*.patch; do
+              echo "apply $(basename "$p")"
+              git apply --whitespace=nowarn "$p"
+            done
+            mkdir -p devices/tb375fc
+            cp ../devices/tb375fc/board.toml devices/tb375fc/board.toml
+            touch .patched
+          fi
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm
+
+      - name: Build loader
+        run: |
+          cd base
+          HAKIOS_BOARD=tb375fc ./loader/build.sh
+
+      - name: Upload loader artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tb375fc-mtkloader
+          path: |
+            base/build/loader/mtkloader.bin
+            base/build/loader/mtkloader.elf
+            base/build/boards/tb375fc/hakios_platform.h
