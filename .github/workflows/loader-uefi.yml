@@ -1,0 +1,60 @@
+name: loader-uefi
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'uefi/**'
+      - '.github/workflows/loader-uefi.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache base-uefi tree and build
+        uses: actions/cache@v4
+        with:
+          path: base-uefi
+          key: helio-loader-uefi-${{ hashFiles('patches/**', 'uefi/**') }}-v1
+
+      - name: Prepare base (11 mt6897 + 0012/0013 UEFI, fuzz 3)
+        run: |
+          set -e
+          if [ ! -f base-uefi/.patched ]; then
+            rm -rf base-uefi
+            git clone --depth 1 https://github.com/oosexgang/xnu-kernel-mtk-helio.git base-uefi
+            cd base-uefi
+            git checkout fa0e15fe6a991a0ec28157a934103c65b8f86038
+            for p in ../patches/*.patch; do
+              echo "apply $(basename "$p")"
+              git apply --whitespace=nowarn "$p"
+            done
+            for p in ../uefi/patches/*.patch; do
+              echo "apply $(basename "$p")"
+              patch -p1 --fuzz=3 --batch < "$p"
+            done
+            mkdir -p devices/tb375fc
+            cp ../uefi/devices/tb375fc/board.toml devices/tb375fc/board.toml
+            touch .patched
+          fi
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm
+
+      - name: Build UEFI loader
+        run: |
+          cd base-uefi
+          HAKIOS_BOARD=tb375fc ./loader/build.sh
+
+      - name: Upload UEFI loader artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tb375fc-mtkloader-uefi
+          path: |
+            base-uefi/build/loader/mtkloader.bin
+            base-uefi/build/loader/mtkloader.elf
+            base-uefi/build/boards/tb375fc/hakios_platform.h
